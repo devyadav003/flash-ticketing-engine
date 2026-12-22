@@ -1,0 +1,93 @@
+name: Build, Quality Gate, Smoke Test & Deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  backend-quality-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Lint & Unit Tests + Coverage Gate
+        working-directory: ./backend
+        run: mvn verify
+
+      - name: Upload JaCoCo Coverage Report
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco-report
+          path: backend/target/site/jacoco/
+
+  frontend-lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install, Lint & Run Vitest
+        working-directory: ./frontend
+        run: |
+          npm install
+          npm run lint
+          npm test -- --run
+
+  integration-smoke-and-publish:
+    needs: [backend-quality-and-test, frontend-lint-and-test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Boot Full Stack with Docker Compose
+        run: docker compose -f deploy/docker-compose.dev.yml up -d --build
+
+      - name: Wait for Backend & Run Python Smoke Tests
+        run: |
+          pip install requests
+          for i in {1..30}; do
+            if curl -sf http://localhost:8080/actuator/health; then break; fi
+            sleep 2
+          done
+          python load-tests/smoke_test.py
+
+      - name: Tear Down Stack
+        if: always()
+        run: docker compose -f deploy/docker-compose.dev.yml down -v
+
+      - name: Log in to GitHub Container Registry
+        if: github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & Push Staging/Prod Images
+        if: github.ref == 'refs/heads/main'
+        run: |
+          docker build -t ${{ env.REGISTRY }}/${{ github.repository }}/backend:${{ github.sha }} ./backend
+          docker build -t ${{ env.REGISTRY }}/${{ github.repository }}/frontend:${{ github.sha }} ./frontend
+          docker push ${{ env.REGISTRY }}/${{ github.repository }}/backend:${{ github.sha }}
+          docker push ${{ env.REGISTRY }}/${{ github.repository }}/frontend:${{ github.sha }}

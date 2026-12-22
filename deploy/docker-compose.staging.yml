@@ -1,0 +1,11 @@
+services:
+  backend:
+    image: ghcr.io/${GITHUB_REPOSITORY:-flash/ticketing}/backend:${IMAGE_TAG:-latest}
+    environment:
+      SPRING_PROFILES_ACTIVE: staging
+    deploy:
+      replicas: 2
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
