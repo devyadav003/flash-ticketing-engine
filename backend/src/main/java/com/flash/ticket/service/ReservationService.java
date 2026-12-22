@@ -47,7 +47,7 @@ public class ReservationService {
         String orderId = UUID.randomUUID().toString();
         redisTemplate.opsForValue().set(idemRedisKey, orderId, Duration.ofHours(24));
 
-        String payload = String.format("{"orderId":"%s","eventId":"%s","seatId":"%s","userId":"%s"}",
+String payload = String.format("{\"orderId\":\"%s\",\"eventId\":\"%s\",\"seatId\":\"%s\",\"userId\":\"%s\"}",
                 orderId, eventId, seatId, userId);
         kafkaTemplate.send("ticket-orders", seatId, payload);
 
